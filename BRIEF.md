@@ -1,294 +1,78 @@
-# Idealist (`idealist`) — reverse-engineering brief
+# idealist — hosted server brief
 
-Generated 2026-12-14 from `~/projects/openoid/data/catalog.json` and
-`data/harvest/details.jsonl`. Everything below was measured from this host; re-verify before trusting it.
+Brief v1, 2026-12-15. Hosted server `idealist` in the shared `openoid-servers` image, registered at `https://gateway.openoid.eduardoneville.com` as provider `idealist` (keyless).
 
-## What the paid listing sells
+## Identity
 
-Nonprofit and social-impact jobs, volunteer opportunities, internships and organization profiles from Idealist.
+- provider id: `idealist`
+- directory: `~/projects/openoid-servers/idealist`
+- display name: Idealist
+- replaces: the paid `idealist` catalog listing (9 endpoints, $0.01/call, x402)
+- category: `jobs`
 
-- catalog: **9 endpoints**, `access: x402`, billed x402 on eip155:8453, eip155:143
-- price range: 0.01 – 0.01 USD per call
-- the marketplace documents it at `https://parse.bot/marketplace/idealist-org-api` — a generated scraper page, not an API
+## Agent metadata
 
-## The origin
+- keywords: nonprofit jobs, nonprofit job search, volunteer opportunities, internships, social impact jobs, charity jobs, ngo jobs, volunteer work, nonprofit organizations, organization search, job search, social good jobs
+- aliases: idealist, nonprofit careers, volunteering, social good jobs, charity careers, social impact careers
+- not_for: no application submission, accounts or saved searches; no events search endpoint (events appear only inside organization listings); detail endpoints need the 32-hex id (objectID) returned by a search endpoint; page 0..49 only; `B_CORP`/`SOCIAL_ENTERPRISE` organization filters validate but return an empty list; organization listings stop at 20 rows per type even when upstream counts are higher
 
-- base URLs: `https://www.idealist.org`
-- wall: none — public HTML
+## Endpoints
 
-| url | measured 2026-12-14 | note |
+9 endpoints, canonical ids `idealist--<operation>`. Raw repo ids carry a tilde
+(`idealist--~search_jobs`); they differ only by that `~` and are accepted as
+aliases by the gateway. Table generated from `handler.mjs` (first sentence of each
+description; input schemas live in `UPSTREAM.md` and the gateway `/v1/inspect`).
+
+| canonical id | name | one-line |
 |---|---|---|
-| `https://www.idealist.org/en/jobs?q=software` | 200 text/html 126551B | listing page, SSR |
-| `https://www.idealist.org/robots.txt` | 200 text/plain | one disallow: /en/careers/ |
+| `idealist--search_jobs` | Search jobs | Full-text search over Idealist's nonprofit job index. |
+| `idealist--search_internships` | Search internships | Full-text search over Idealist's internship index. |
+| `idealist--search_volunteer_opportunities` | Search volunteer opportunities | Full-text search over Idealist's volunteer opportunity index. |
+| `idealist--search_organizations` | Search organizations | Full-text search over Idealist's nonprofit organization index. |
+| `idealist--get_job_detail` | Get job detail | Fetch the full detail record for a single job listing by its ID (objectID from search results). |
+| `idealist--get_internship_detail` | Get internship detail | Fetch the full detail record for a single internship by its ID (objectID from search results). |
+| `idealist--get_volunteer_opportunity_detail` | Get volunteer opportunity | Fetch the full detail record for a single volunteer opportunity by its ID (objectID from search results). |
+| `idealist--get_organization_detail` | Get organization detail | Fetch the full detail record for a single organization by its ID (objectID from search results). |
+| `idealist--get_organization_listings` | List organization postings | Get all active listings (volunteer opportunities, jobs, internships, events) for a specific organization. |
 
-## What the workspace already verified
+## Runtime contract
 
-- verdict: **keyless** — Job, internship, and volunteer opportunity search and detail
+- `PORT` env: container sets `8080` (repo default `8080`); `HOST` env: container sets `0.0.0.0` (repo default `0.0.0.0`)
+- `GET /health` → `{"ok":true}` (no provider or endpoint count fields)
+- `GET /openapi.json` → OpenAPI 3.0.3; one `POST /<endpoint-id>` path per endpoint with its full input schema (the runtime route is still `POST /v1/run`)
+- `POST /v1/run` `{"endpoint":"<id>","input":{…}}` → `200 {"ok":true,"endpoint":"<id>","data":{…}}` or `{"ok":false,"error":{"code","message"}}`. The server's own keys are the raw repo ids (`idealist--~search_jobs`); the gateway accepts canonical and raw ids and sends the raw repo id to the backend.
+- status map: `400 invalid_body` (malformed body, non-object, or body > 1,000,000 bytes) or `400 invalid_input` (handler); `404 not_found` (unknown endpoint or unknown handler entity); `502` for any other handler error code (e.g. `upstream_error`, `upstream_invalid`)
+- body limit 1,000,000 bytes; no handler timeout wrapper; upstream timeouts 20 s (Algolia search) and 25 s (detail page fetch), 4 MB response cap
+- pacing/cache: detail pages (and shared GETs) cached in process for 5 min, max 100 entries, expired entries purged before eviction; Algolia search POSTs are not cached; one upstream request per handler call
 
-- `keyless` Arbeitnow Job Board API — https://www.arbeitnow.com/api/job-board-api (200, 2415106B) Returns ~2.4MB of job listings; no auth, no rate limit documented. German/EU focus but includes remote roles.
-- `keyless` Remotive API — https://remotive.com/api/remote-jobs?limit=2 (200, 242258B) Returns all remote jobs; paginate with limit/offset. No key required.
-- `keyless` Himalayas Jobs API — https://himalayas.app/jobs/api?limit=2 (200, 13186B) Cursor-based pagination preferred. Returns remote jobs with full detail.
-- `keyless` Hacker News "Who is Hiring" via Algolia — https://hn.algolia.com/api/v1/search?query=hiring&tags=comment (200, 53641B) Searches HN comments tagged 'hiring'. Unofficial but stable Algolia endpoint. Good for tech/startup roles.
-- `keyless` We Work Remotely RSS — https://weworkremotely.com/categories/remote-programming-jobs.rss (200, 234496B) RSS 2.0 feed for programming category; other categories available. Parse with any RSS library.
-- `keyless` Greenhouse Public Job Board API — https://boards-api.greenhouse.io/v1/boards/<company>/jobs (200, 458655B) Replace <company> with board slug (e.g., 'stripe', 'coinbase', 'airbnb'). No key; rate limits apply per IP.
+## Upstream
 
-## The specification you must reproduce
+- search: `https://<appId>-dsn.algolia.net/1/indexes/idealist7-production/query` (Idealist's own public Algolia index, queried with the search-only key every Idealist page ships in `window.Idealist.config.algolia`; currently baked into `endpoints/_lib.mjs`); one POST per search call, 20 hits per page
+- detail: public HTML pages on `https://www.idealist.org` (`/en/job/<id>`, `/en/internship/<id>`, `/en/volunteer-opportunity/<id>`, `/en/nonprofit/<id>`), 120–200 KB each; the React Router single-fetch loader stream carries the record as typed JSON
+- UA: `OpenoidFree/0.1 (+https://openoid.eduardoneville.com; free idealist stand-in)`
+- robots/ToS: `robots.txt` for `User-agent: *` disallows only `*/third-party-login?provider=*`; every path used here is allowed (the `/en/careers/` disallow is under `Google-Extended`, not `*`). Idealist's terms still apply to the data; no resale.
+- quirks: Algolia caps retrievable hits at 1,000 so `page` is validated to 0..49; `total` is upstream `nbHits` (can exceed 20 × 50) and `pages` is capped at 50; organization pages render at most 20 rows per listing type while `counts` can be larger; `org_type` values `SOCIAL_ENTERPRISE`/`B_CORP` return `total: 0, hits: []`; descriptions are the site's HTML plus a `*_text` rendering; detail `id` matches the searched objectID; results and ids change daily
 
-### `idealist--~get_internship_detail`
-- **Get internship detail** — `GET /get_internship_detail`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Fetch the full detail record for a single internship by its ID (objectID from search results). Returns comprehensive information including HTML description, organization, compensation/payment, benefits, hours, application details, and remote options.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "id": {
-    "description": "Internship ID (objectID from search_internships results)",
-    "type": "string"
-   }
-  },
-  "required": [
-   "id"
-  ]
- }
-}
-```
-### `idealist--~get_job_detail`
-- **Get job detail** — `GET /get_job_detail`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Fetch the full detail record for a single job listing by its ID (objectID from search results). Returns comprehensive information including HTML description, organization, salary, benefits, application info, professional level, and remote options.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "id": {
-    "description": "Job listing ID (objectID from search_jobs results)",
-    "type": "string"
-   }
-  },
-  "required": [
-   "id"
-  ]
- }
-}
-```
-### `idealist--~get_organization_detail`
-- **Get organization detail** — `GET /get_organization_detail`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Fetch the full detail record for a single organization by its ID (objectID from search results). Returns comprehensive information including description, mission, address, areas of focus, active listing counts (jobs, internships, volops, events), and contact info.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "id": {
-    "description": "Organization ID (objectID from search_organizations results)",
-    "type": "string"
-   }
-  },
-  "required": [
-   "id"
-  ]
- }
-}
-```
-### `idealist--~get_organization_listings`
-- **List organization postings** — `GET /get_organization_listings`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Get all active listings (volunteer opportunities, jobs, internships, events) for a specific organization. Extracts listing arrays from the organization detail endpoint and returns them in a flat structure with organization metadata.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "org_id": {
-    "description": "Organization ID (objectID from search_organizations results)",
-    "type": "string"
-   }
-  },
-  "required": [
-   "org_id"
-  ]
- }
-}
-```
-### `idealist--~get_volunteer_opportunity_detail`
-- **Get volunteer opportunity** — `GET /get_volunteer_opportunity_detail`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Fetch the full detail record for a single volunteer opportunity by its ID (objectID from search results). Returns comprehensive information including HTML description, organization info, location, schedule, application requirements, and remote options.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "id": {
-    "description": "Volunteer opportunity ID (objectID from search_volunteer_opportunities results)",
-    "type": "string"
-   }
-  },
-  "required": [
-   "id"
-  ]
- }
-}
-```
-### `idealist--~search_internships`
-- **Search internships** — `GET /search_internships`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Full-text search over Idealist's internship index. Supports keyword queries, geographic filtering, and location type filtering. Returns paginated results (20 per page, up to 50 pages). Each hit includes name, orgName, city, locationType, payment status, and objectID.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "q": {
-    "description": "Search query keyword",
-    "type": "string"
-   },
-   "location": {
-    "description": "Latitude,longitude for geo search (e.g. '40.7128,-74.0060')",
-    "type": "string"
-   },
-   "page": {
-    "description": "Page number (0-indexed)",
-    "type": "integer"
-   },
-   "radius": {
-    "description": "Search radius in meters from location",
-    "type": "integer"
-   },
-   "location_type": {
-    "description": "Location type filter: ONSITE, REMOTE, HYBRID",
-    "type": "string"
-   }
-  }
- }
-}
-```
-### `idealist--~search_jobs`
-- **Search jobs** — `GET /search_jobs`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Full-text search over Idealist's nonprofit job index. Supports keyword queries, geographic filtering, job type filtering, and location type filtering. Returns paginated results (20 per page, up to 50 pages). Each hit includes summary fields (name, orgName, city, jobType, salary, objectID).
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "job_type": {
-    "description": "Job type filter: FULL_TIME, PART_TIME, TEMPORARY, CONTRACT",
-    "type": "string"
-   },
-   "q": {
-    "description": "Search query keyword",
-    "type": "string"
-   },
-   "location": {
-    "description": "Latitude,longitude for geo search (e.g. '40.7128,-74.0060')",
-    "type": "string"
-   },
-   "page": {
-    "description": "Page number (0-indexed)",
-    "type": "integer"
-   },
-   "radius": {
-    "description": "Search radius in meters from location",
-    "type": "integer"
-   },
-   "location_type": {
-    "description": "Location type filter: ONSITE, REMOTE, HYBRID",
-    "type": "string"
-   }
-  }
- }
-}
-```
-### `idealist--~search_organizations`
-- **Search organizations** — `GET /search_organizations`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Full-text search over Idealist's nonprofit organization index. Supports keyword queries, geographic filtering, and organization type filtering. Returns paginated results (20 per page, up to 50 pages). Each hit includes name, city, orgType, description, hiring status, and objectID.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "q": {
-    "description": "Search query keyword",
-    "type": "string"
-   },
-   "org_type": {
-    "description": "Organization type filter: NONPROFIT, SOCIAL_ENTERPRISE, B_CORP",
-    "type": "string"
-   },
-   "location": {
-    "description": "Latitude,longitude for geo search (e.g. '40.7128,-74.0060')",
-    "type": "string"
-   },
-   "page": {
-    "description": "Page number (0-indexed)",
-    "type": "integer"
-   },
-   "radius": {
-    "description": "Search radius in meters from location",
-    "type": "integer"
-   }
-  }
- }
-}
-```
-### `idealist--~search_volunteer_opportunities`
-- **Search volunteer opportunities** — `GET /search_volunteer_opportunities`
-- price: $0.0100 (fixed), category `data`, tags `jobs` `lead-generation`
-- Full-text search over Idealist's volunteer opportunity index. Supports keyword queries, geographic filtering via lat/lng + radius, cause area filtering, and location type filtering. Returns paginated results (20 per page, up to 50 pages). Each hit contains summary fields (name, orgName, city, locationType, objectID) suitable for display or drill-down via get_volunteer_opportunity_detail.
-- input spec (ODP, verbatim):
-```json
-{
- "queryParams": {
-  "additionalProperties": false,
-  "type": "object",
-  "properties": {
-   "cause_areas": {
-    "description": "Comma-separated cause areas to filter by. Accepted values include: EDUCATION, HEALTH_MEDICINE, ENVIRONMENT, CHILDREN_YOUTH, ARTS_MUSIC, COMMUNITY_DEVELOPMENT, ANIMALS, HOUSING_HOMELESSNESS, HUMAN_RIGHTS_CIVIL_LIBERTIES, CLIMATE_CHANGE, VOLUNTEERING, SCIENCE_TECHNOLOGY",
-    "type": "string"
-   },
-   "q": {
-    "description": "Search query keyword",
-    "type": "string"
-   },
-   "location": {
-    "description": "Latitude,longitude for geo search (e.g. '40.7128,-74.0060')",
-    "type": "string"
-   },
-   "page": {
-    "description": "Page number (0-indexed)",
-    "type": "integer"
-   },
-   "radius": {
-    "description": "Search radius in meters from location",
-    "type": "integer"
-   },
-   "location_type": {
-    "description": "Location type filter: ONSITE, REMOTE, HYBRID",
-    "type": "string"
-   }
-  }
- }
-}
-```
+## Secrets
+
+None as environment variables. The public Algolia search-only key and app id are baked into `endpoints/_lib.mjs` from Idealist's own page config (read-only, no account); if Idealist rotates it, all four search endpoints fail until `ALGOLIA` is refreshed from any page's config.
+
+## Hosting
+
+- compose service `idealist` in `openoid-gateway/deploy/docker-compose.yml` (project `openoid-gateway`); internal port `8080`; shared image `ghcr.io/eduardoneville/openoid-servers` (built from `deploy/Dockerfile.servers`, Node built-ins only)
+- container healthcheck: `GET /health` every 15 s (Dockerfile `HEALTHCHECK`); limits 192 MB RAM / 0.5 CPU; restart `unless-stopped`; no host port published, reachable only on `openoid-gw-net`
+- gateway route `https://gateway.openoid.eduardoneville.com` as provider `idealist`, keyless; registered from the generated registry at boot
+- deploy/update: push the updated submodule commit to `openoid-gateway` `main`; CI rebuilds the image and runs `docker compose up -d`
+
+## Verification
+
+- `node test/smoke.mjs` → live idealist.org + Algolia, all nine handlers; prints `10 ok` (measured 2026-12-15) and exits 0
+- contract check (server running on port 8080):
+  - `curl -s localhost:8080/health` → `{"ok":true}`
+  - `curl -s localhost:8080/openapi.json` → OpenAPI JSON with 9 endpoint paths
+  - `curl -s -X POST localhost:8080/v1/run -H 'content-type: application/json' -d '{"endpoint":"idealist--~search_jobs","input":{"q":"manager","page":0}}'` → `200` with `ok:true`, `endpoint`, `data.hits` non-empty
+- both pass before the gateway registers it
+
+## Pointers
+
+`UPSTREAM.md` (historical reverse-engineering brief, paid listing spec, input schemas), `SCOUT.md` (upstream reconnaissance), `README.md` (run it, measured gaps vs the paid listing), `AGENTS.md` (rules for editing this repo).
