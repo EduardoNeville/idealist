@@ -51,5 +51,6 @@ the upstream reconnaissance); `README.md` lists the measured gaps vs the paid li
 ## Done
 
 - `node --check` passes on changed files
+- `node test/contract.mjs` passes offline and prints `contract ok`
 - `node test/smoke.mjs` exits 0 and prints `10 ok` (live origin)
 - `git status` is clean and the commit message names the change

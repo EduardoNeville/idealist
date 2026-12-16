@@ -67,11 +67,12 @@ None as environment variables. The public Algolia search-only key and app id are
 ## Verification
 
 - `node test/smoke.mjs` → live idealist.org + Algolia, all nine handlers; prints `10 ok` (measured 2026-12-15) and exits 0
+- `node test/contract.mjs` → offline hermetic HTTP contract suite (spawns the server with `PORT=0` and mocked upstreams); prints `contract ok` and exits 0
 - contract check (server running on port 8080):
   - `curl -s localhost:8080/health` → `{"ok":true}`
   - `curl -s localhost:8080/openapi.json` → OpenAPI JSON with 9 endpoint paths
   - `curl -s -X POST localhost:8080/v1/run -H 'content-type: application/json' -d '{"endpoint":"idealist--~search_jobs","input":{"q":"manager","page":0}}'` → `200` with `ok:true`, `endpoint`, `data.hits` non-empty
-- both pass before the gateway registers it
+- all pass before the gateway registers it
 
 ## Pointers
 
