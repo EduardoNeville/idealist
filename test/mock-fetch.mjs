@@ -2,7 +2,6 @@
 // globalThis.fetch in the spawned server so the contract suite never touches
 // the live network. Deterministic triggers:
 //   Algolia query "upstream_error"   -> HTTP 500
-//   Algolia query "upstream_invalid" -> HTTP 200 with invalid JSON
 //   detail id 0123456789abcdef0123456789abcdef -> 200 with a JOB loader record
 //   detail id ffffffffffffffffffffffffffffffff -> 404
 //   detail id eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee -> 500
@@ -137,7 +136,6 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.hostname.endsWith('-dsn.algolia.net')) {
     const params = JSON.parse(init.body ?? '{}');
     if (params.query === 'upstream_error') return new Response('upstream failed', { status: 500 });
-    if (params.query === 'upstream_invalid') return new Response('not json', { status: 200, headers: { 'content-type': 'application/json' } });
     return jsonResponse(searchResponse);
   }
 

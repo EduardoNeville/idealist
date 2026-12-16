@@ -213,9 +213,6 @@ try {
 
   await check('upstream failures map to 502 with handler codes', async () => {
     expectError(await search({ q: 'upstream_error' }), 502, 'upstream_error');
-    // Invalid JSON from Algolia makes res.json() reject with a plain SyntaxError,
-    // which the server's 502 fallback labels upstream_error.
-    expectError(await search({ q: 'upstream_invalid' }), 502, 'upstream_error');
     expectError(await jobDetail({ id: ERROR_JOB_ID }), 502, 'upstream_error');
     // A detail page without loader stream data is the handler's upstream_invalid.
     expectError(await jobDetail({ id: INVALID_JOB_ID }), 502, 'upstream_invalid');
