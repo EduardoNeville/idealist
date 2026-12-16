@@ -11,6 +11,7 @@ the upstream reconnaissance); `README.md` lists the measured gaps vs the paid li
 
 - `node --check handler.mjs server.mjs endpoints/*.mjs` — syntax check changed files
 - `node test/smoke.mjs` — live idealist.org + Algolia smoke test; must exit 0 and print `10 ok`
+- `node test/unit.mjs` — offline transport/cache unit tests; must exit 0 and print `unit ok`
 - `node server.mjs` — run locally (`PORT=8080 HOST=0.0.0.0`; override `PORT` to avoid clashes)
 - Contract spot check while running: `GET /health`, `GET /openapi.json`, one `POST /v1/run`
 
