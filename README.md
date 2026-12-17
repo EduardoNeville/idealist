@@ -79,6 +79,7 @@ Node 22+, no dependencies.
 ```sh
 node server.mjs                  # PORT=8080 by default
 node test/smoke.mjs              # live: prints "10 ok", exits 0 (9 origin requests, shapes asserted)
+node test/contract.mjs           # offline: mocked upstreams, prints "contract ok", exits 0
 
 curl -s -X POST localhost:8080/v1/run -H 'content-type: application/json' \
   -d '{"endpoint":"idealist--~search_jobs","input":{"q":"manager","page":0}}'

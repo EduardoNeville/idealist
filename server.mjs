@@ -2,7 +2,17 @@
 import { createServer } from 'node:http';
 import { ENDPOINTS, HANDLERS, PROVIDER } from './handler.mjs';
 
-const PORT = Number(process.env.PORT) || 8080;
+const parsePort = (raw) => {
+  const value = raw == null ? '' : raw.trim();
+  if (value === '') return 8080;
+  const port = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isInteger(port) || port > 65535) {
+    throw new Error(`PORT must be an integer between 0 and 65535, got: ${raw}`);
+  }
+  return port;
+};
+
+const PORT = parsePort(process.env.PORT);
 const HOST = process.env.HOST || '0.0.0.0';
 const MAX_BODY = 1_000_000;
 
@@ -40,7 +50,11 @@ const readBody = async (req) => {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new Error('body too large');
+    if (size > MAX_BODY) {
+      const err = new Error(`body must be at most ${MAX_BODY.toLocaleString('en-US')} bytes`);
+      err.bodyTooLarge = true;
+      throw err;
+    }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -56,8 +70,9 @@ const server = createServer(async (req, res) => {
   let body;
   try {
     body = JSON.parse(await readBody(req));
-  } catch {
-    return send(res, 400, { ok: false, error: { code: 'invalid_body', message: 'body must be JSON: { endpoint, input }' } });
+  } catch (err) {
+    const message = err.bodyTooLarge ? err.message : 'body must be JSON: { endpoint, input }';
+    return send(res, 400, { ok: false, error: { code: 'invalid_body', message } });
   }
   if (!body || typeof body !== 'object' || typeof body.endpoint !== 'string') {
     return send(res, 400, { ok: false, error: { code: 'invalid_body', message: 'body must be JSON: { endpoint, input }' } });
@@ -73,4 +88,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => console.log(`idealist free stand-in on http://${HOST}:${PORT} (${ENDPOINTS.length} endpoints)`));
+server.listen(PORT, HOST, () => {
+  const { port } = server.address();
+  console.log(`idealist free stand-in on http://${HOST}:${port} (${ENDPOINTS.length} endpoints)`);
+});
