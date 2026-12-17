@@ -42,8 +42,8 @@ description; input schemas live in `UPSTREAM.md` and the gateway `/v1/inspect`).
 - `GET /openapi.json` → OpenAPI 3.0.3; one `POST /<endpoint-id>` path per endpoint with its full input schema (the runtime route is still `POST /v1/run`)
 - `POST /v1/run` `{"endpoint":"<id>","input":{…}}` → `200 {"ok":true,"endpoint":"<id>","data":{…}}` or `{"ok":false,"error":{"code","message"}}`. The server's own keys are the raw repo ids (`idealist--~search_jobs`); the gateway accepts canonical and raw ids and sends the raw repo id to the backend.
 - status map: `400 invalid_body` (malformed body, non-object, or body > 1,000,000 bytes) or `400 invalid_input` (handler); `404 not_found` (unknown endpoint or unknown handler entity); `502` for any other handler error code (e.g. `upstream_error`, `upstream_invalid`)
-- body limit 1,000,000 bytes; no handler timeout wrapper; upstream timeouts 20 s (Algolia search) and 25 s (detail page fetch), 4 MB response cap
-- pacing/cache: detail pages (and shared GETs) cached in process for 5 min, max 100 entries, expired entries purged before eviction; Algolia search POSTs are not cached; one upstream request per handler call
+- body limit 1,000,000 bytes; no handler timeout wrapper; upstream timeouts 20 s for both Algolia search and detail page fetch, 4 MB response cap
+- pacing/cache: detail pages (and shared GETs) cached in process for 5 min, max 100 entries, LRU eviction (expired entries purged before eviction), single-flight for concurrent identical URLs; Algolia search POSTs are not cached; one upstream request per handler call
 
 ## Upstream
 

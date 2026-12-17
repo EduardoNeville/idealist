@@ -20,22 +20,86 @@ const UA = 'OpenoidFree/0.1 (+https://openoid.eduardoneville.com; free idealist 
 const TTL_MS = 5 * 60_000;
 const CACHE_MAX = 100;
 const cache = new Map();
+const inflight = new Map();
+
+const isTimeout = (err) => err?.name === 'TimeoutError' || err?.name === 'AbortError';
+const upstreamFailure = (err, timeoutMessage) =>
+  err instanceof ToolError ? err : new ToolError('upstream_error', isTimeout(err) ? timeoutMessage : err?.message || 'upstream request failed');
+
+async function readBody(res, maxBytes) {
+  const length = res.headers?.get?.('content-length');
+  if (length != null && Number(length) > maxBytes) {
+    try {
+      await res.body?.cancel?.();
+    } catch {}
+    throw new ToolError('upstream_invalid', 'upstream response exceeded 4 MB');
+  }
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {}
+        throw new ToolError('upstream_invalid', 'upstream response exceeded 4 MB');
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
 
 // One request per handler call; the short cache stops the smoke test and
 // repeat callers from re-fetching the same 120-200 KB page.
-async function getText(url, { accept = 'text/html,application/json;q=0.9,*/*;q=0.8', timeoutMs = 25_000, maxBytes = 4_000_000 } = {}) {
-  const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.body;
-  const res = await fetch(url, { headers: { 'user-agent': UA, accept, 'accept-language': 'en' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
+async function fetchText(url, { accept, timeoutMs, maxBytes }) {
+  let res;
+  try {
+    res = await fetch(url, { headers: { 'user-agent': UA, accept, 'accept-language': 'en' }, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
+  } catch (err) {
+    throw upstreamFailure(err, 'upstream request timed out');
+  }
   if (!res.ok) throw new ToolError(res.status === 404 ? 'not_found' : 'upstream_error', `upstream responded ${res.status}`);
-  const body = (await res.text()).slice(0, maxBytes);
+  let body;
+  try {
+    body = await readBody(res, maxBytes);
+  } catch (err) {
+    throw upstreamFailure(err, 'upstream request timed out');
+  }
+  const now = Date.now();
   // A long-lived server must not keep every detail page it ever fetched.
   if (cache.size >= CACHE_MAX) {
-    for (const [k, v] of cache) if (Date.now() - v.at >= TTL_MS) cache.delete(k);
+    for (const [k, v] of cache) if (now - v.at >= TTL_MS) cache.delete(k);
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
   }
-  cache.set(url, { at: Date.now(), body });
+  cache.set(url, { at: now, body });
   return body;
+}
+
+async function getText(url, { accept = 'text/html,application/json;q=0.9,*/*;q=0.8', timeoutMs = 20_000, maxBytes = 4_000_000 } = {}) {
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.at < TTL_MS) {
+    cache.delete(url);
+    cache.set(url, hit); // recency refresh keeps the original fetched-at for TTL
+    return hit.body;
+  }
+  if (hit) cache.delete(url);
+  let pending = inflight.get(url);
+  if (!pending) {
+    pending = fetchText(url, { accept, timeoutMs, maxBytes });
+    if (inflight.size < CACHE_MAX) {
+      inflight.set(url, pending);
+      pending.then(() => inflight.delete(url), () => inflight.delete(url));
+    }
+  }
+  return pending;
 }
 
 export function assertId(value, label = 'id') {
@@ -85,14 +149,24 @@ export const filters = (...parts) => parts.filter(Boolean).join(' AND ');
 
 export async function algoliaSearch(params) {
   const url = `https://${ALGOLIA.appId}-dsn.algolia.net/1/indexes/${ALGOLIA.index}/query`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'x-algolia-application-id': ALGOLIA.appId, 'x-algolia-api-key': ALGOLIA.apiKey, 'content-type': 'application/json', 'user-agent': UA },
-    body: JSON.stringify(params),
-    signal: AbortSignal.timeout(20_000),
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'x-algolia-application-id': ALGOLIA.appId, 'x-algolia-api-key': ALGOLIA.apiKey, 'content-type': 'application/json', 'user-agent': UA },
+      body: JSON.stringify(params),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (err) {
+    throw upstreamFailure(err, 'search upstream request timed out');
+  }
   if (!res.ok) throw new ToolError('upstream_error', `search upstream responded ${res.status}`);
-  return res.json();
+  try {
+    return await res.json();
+  } catch (err) {
+    if (isTimeout(err)) throw upstreamFailure(err, 'search upstream request timed out');
+    throw new ToolError('upstream_invalid', 'search upstream returned invalid JSON');
+  }
 }
 
 // `_highlightResult` is an Algolia rendering artefact, not part of the record.
@@ -119,7 +193,13 @@ export function decodeLoader(html) {
       throw new ToolError('upstream_invalid', 'page server data was not valid JSON');
     }
   }
-  const tokens = JSON.parse(data);
+  let tokens;
+  try {
+    tokens = JSON.parse(data);
+  } catch {
+    throw new ToolError('upstream_invalid', 'page server data was not valid JSON');
+  }
+  if (!Array.isArray(tokens)) throw new ToolError('upstream_invalid', 'page server data was not valid JSON');
   const value = (i, depth = 0) => {
     if (depth > 80 || typeof i !== 'number') return null;
     if (i < 0) return null;
